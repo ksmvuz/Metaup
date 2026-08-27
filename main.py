@@ -1,5 +1,7 @@
 import asyncio
 import sqlite3
+import os
+from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart, Command
 from aiogram.fsm.context import FSMContext
@@ -9,16 +11,16 @@ from aiogram.types import (
     ReplyKeyboardMarkup, KeyboardButton, WebAppInfo
 )
 
-# --- SOZLAMALAR (O'ZINGIZNIKINI QO'YING) ---
-BOT_TOKEN = "8701282153:AAGHLEkPNLlSUEJve9_uwQ4szY5xU6V1kaI"
-ADMIN_ID = 6052580480  # O'zingizning Telegram ID raqamingizni yozing!
+# --- SIZNING SOZLAMALARINGIZ ---
+BOT_TOKEN = "8701282153:AAERJCAICa3PCcKdzaSwVpkm0Nq1BmtwBLc"
+ADMIN_ID = 6052580480
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-# --- FSM (Admin uchun ketma-ket so'rovlar holati) ---
+# --- FSM (Admin uchun holatlar) ---
 class ServerForm(StatesGroup):
-    server_type = State() # free yoki paid
+    server_type = State()
     name = State()
     details = State()
     link = State()
@@ -27,14 +29,12 @@ class ServerForm(StatesGroup):
 def init_db():
     conn = sqlite3.connect('upmeta.db')
     cursor = conn.cursor()
-    # Foydalanuvchilar jadvali
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS users (
             user_id INTEGER PRIMARY KEY,
             lang TEXT
         )
     ''')
-    # Serverlar jadvali
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS servers (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -55,7 +55,7 @@ lang_keyboard = InlineKeyboardMarkup(inline_keyboard=[
 ])
 
 def get_main_menu():
-    web_app_url = "https://upmeta.uz" # Saytingiz yoki kanaliz havolasi
+    web_app_url = "https://upmeta.uz"
     keyboard = ReplyKeyboardMarkup(
         keyboard=[
             [KeyboardButton(text="📱 Open the App", web_app=WebAppInfo(url=web_app_url))],
@@ -67,7 +67,6 @@ def get_main_menu():
     return keyboard
 
 # --- FOYDALANUVCHI QISMI ---
-
 @dp.message(CommandStart())
 async def cmd_start(message: Message):
     await message.answer(
@@ -96,7 +95,6 @@ async def language_selected(callback: CallbackQuery):
     await callback.message.answer(welcome_text, reply_markup=get_main_menu())
     await callback.answer()
 
-# Free yoki Paid server tugmasi bosilganda
 @dp.message(F.text.in_(["🆓 Free server", "💎 Paid server"]))
 async def show_servers(message: Message):
     s_type = "free" if "Free" in message.text else "paid"
@@ -111,7 +109,6 @@ async def show_servers(message: Message):
         await message.answer("Hozircha bu bo'limda serverlar yo'q. / Пока нет серверов.")
         return
 
-    # Har bir server uchun chiroyli xabar va tugma yuboramiz
     for server in servers:
         name, details, link = server
         text = f"🔹 <b>{name}</b>\n📝 {details}"
@@ -121,7 +118,6 @@ async def show_servers(message: Message):
         await message.answer(text, reply_markup=kb, parse_mode="HTML")
 
 # --- ADMIN PANEL QISMI ---
-
 @dp.message(Command("admin"))
 async def cmd_admin(message: Message):
     if message.from_user.id != ADMIN_ID:
@@ -165,7 +161,6 @@ async def process_link(message: Message, state: FSMContext):
     details = data['details']
     link = message.text
 
-    # Bazaga saqlash
     conn = sqlite3.connect('upmeta.db')
     cursor = conn.cursor()
     cursor.execute("INSERT INTO servers (type, name, details, link) VALUES (?, ?, ?, ?)", 
@@ -176,10 +171,35 @@ async def process_link(message: Message, state: FSMContext):
     await state.clear()
     await message.answer(f"✅ Yangi server muvaffaqiyatli saqlandi!\n\n🔹 Nomi: {name}\n📝 Ma'lumot: {details}")
 
+# --- RENDER UCHUN SOXTA WEB-SERVER ---
+async def handle(request):
+    return web.Response(text="UpMeta bot is running!")
+
+async def web_server():
+    app = web.Application()
+    app.router.add_get('/', handle)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    port = int(os.environ.get("PORT", 8080))
+    site = web.TCPSite(runner, '0.0.0.0', port)
+    await site.start()
+
 # --- BOTNI ISHGA TUSHIRISH ---
 async def main():
     init_db()
-    print("Bot ishga tushdi...")
+    
+    # Eski webhook to'qnashuvini oldini olish uchun o'chiramiz
+    try:
+        await bot.delete_webhook(drop_pending_updates=True)
+        print("Webhook tozalandi!")
+    except Exception as e:
+        print(f"Webhook tozalashda xatolik: {e}")
+    
+    # Render port talabini qondirish uchun veb-server
+    asyncio.create_task(web_server())
+    print("Soxta veb-server ishga tushdi...")
+    
+    print("Bot ishlashni boshladi...")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":

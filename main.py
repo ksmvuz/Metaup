@@ -18,12 +18,16 @@ ADMIN_ID = 6052580480
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-# --- FSM (Admin uchun holatlar) ---
-class ServerForm(StatesGroup):
-    server_type = State()
-    name = State()
-    details = State()
-    link = State()
+# --- FSM (Holatlar) ---
+class MenuForm(StatesGroup):
+    button_name = State()
+    message_text = State()
+    inline_link = State()
+
+class EditMenuForm(StatesGroup):
+    select_button = State()
+    new_message_text = State()
+    new_inline_link = State()
 
 # --- MA'LUMOTLAR BAZASI ---
 def init_db():
@@ -36,39 +40,46 @@ def init_db():
         )
     ''')
     cursor.execute('''
-        CREATE TABLE IF NOT EXISTS servers (
+        CREATE TABLE IF NOT EXISTS custom_menus (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            type TEXT,
-            name TEXT,
-            details TEXT,
-            link TEXT
+            button_name TEXT UNIQUE,
+            message_text TEXT,
+            inline_title TEXT,
+            inline_link TEXT
         )
     ''')
     conn.commit()
     conn.close()
 
-# --- KLAVIATURALAR ---
-lang_keyboard = InlineKeyboardMarkup(inline_keyboard=[
-    [InlineKeyboardButton(text="🇺🇿 O'zbekcha", callback_data="lang_uz")],
-    [InlineKeyboardButton(text="🇷🇺 Русский", callback_data="lang_ru")],
-    [InlineKeyboardButton(text="🇬🇧 English", callback_data="lang_en")]
-])
+# --- DINAMIK MENUNI YIG'ISH ---
+def get_dynamic_menu():
+    keyboard_rows = [
+        [KeyboardButton(text="📱 Open the App", web_app=WebAppInfo(url="https://upmeta.uz"))],
+        [KeyboardButton(text="🌐 Instagram"), KeyboardButton(text="🆓 Free server"), KeyboardButton(text="💎 Paid server")]
+    ]
+    
+    try:
+        conn = sqlite3.connect('upmeta.db')
+        cursor = conn.cursor()
+        cursor.execute("SELECT button_name FROM custom_menus")
+        custom_buttons = cursor.fetchall()
+        conn.close()
+        
+        for btn in custom_buttons:
+            keyboard_rows.append([KeyboardButton(text=btn[0])])
+    except:
+        pass
 
-def get_main_menu():
-    web_app_url = "https://upmeta.uz"
-    keyboard = ReplyKeyboardMarkup(
-        keyboard=[
-            [KeyboardButton(text="📱 Open the App", web_app=WebAppInfo(url=web_app_url))],
-            [KeyboardButton(text="🌐 Instagram")],
-            [KeyboardButton(text="🆓 Free server"), KeyboardButton(text="💎 Paid server")]
-        ],
-        resize_keyboard=True
-    )
-    return keyboard
+    return ReplyKeyboardMarkup(keyboard=keyboard_rows, resize_keyboard=True)
 
 # --- FOYDALANUVCHI QISMI ---
 @dp.message(CommandStart())
 async def cmd_start(message: Message):
+    lang_keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🇺🇿 O'zbekcha", callback_data="lang_uz")],
+        [InlineKeyboardButton(text="🇷🇺 Русский", callback_data="lang_ru")],
+        [InlineKeyboardButton(text="🇬🇧 English", callback_data="lang_en")]
+    ])
     await message.answer(
         "Welcome to UpMeta! 🚀\nIltimos, tilni tanlang / Пожалуйста, выберите язык / Please select a language:",
         reply_markup=lang_keyboard
@@ -92,84 +103,217 @@ async def language_selected(callback: CallbackQuery):
         welcome_text = "Welcome to UpMeta! 🚀\nSelect the required section from the menu below:"
 
     await callback.message.delete()
-    await callback.message.answer(welcome_text, reply_markup=get_main_menu())
+    await callback.message.answer(welcome_text, reply_markup=get_dynamic_menu())
     await callback.answer()
 
-@dp.message(F.text.in_(["🆓 Free server", "💎 Paid server"]))
-async def show_servers(message: Message):
-    s_type = "free" if "Free" in message.text else "paid"
+# Barcha xabarlar va tugmalarni boshqarish
+@dp.message()
+async def handle_all_messages(message: Message):
+    text = message.text
     
-    conn = sqlite3.connect('upmeta.db')
-    cursor = conn.cursor()
-    cursor.execute("SELECT name, details, link FROM servers WHERE type=?", (s_type,))
-    servers = cursor.fetchall()
-    conn.close()
-
-    if not servers:
-        await message.answer("Hozircha bu bo'limda serverlar yo'q. / Пока нет серверов.")
+    if text == "🌐 Instagram":
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="📸 Instagram sahifamiz", url="https://instagram.com/")]
+        ])
+        await message.answer("Bizning rasmiy Instagram sahifamizga xush kelibsiz! 🌐", reply_markup=kb)
         return
 
-    for server in servers:
-        name, details, link = server
-        text = f"🔹 <b>{name}</b>\n📝 {details}"
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="Ulanish / Подключиться", url=link)]
-        ])
-        await message.answer(text, reply_markup=kb, parse_mode="HTML")
+    if text in ["🆓 Free server", "💎 Paid server"]:
+        await message.answer(f"Siz <b>{text}</b> bo'limidasiz. Admin panel orqali ma'lumotlarni tahrirlashingiz mumkin.", parse_mode="HTML")
+        return
 
-# --- ADMIN PANEL QISMI ---
+    # Bazadan maxsus qo'shilgan tugmalarni tekshirish
+    conn = sqlite3.connect('upmeta.db')
+    cursor = conn.cursor()
+    cursor.execute("SELECT message_text, inline_title, inline_link FROM custom_menus WHERE button_name=?", (text,))
+    row = cursor.fetchone()
+    conn.close()
+
+    if row:
+        msg_text, title, link = row
+        kb = None
+        if title and link:
+            kb = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text=title, url=link)]
+            ])
+        await message.answer(msg_text, reply_markup=kb, parse_mode="HTML")
+
+
+# --- ADMIN PANEL (TO'LIQ BOSHQARUV) ---
 @dp.message(Command("admin"))
 async def cmd_admin(message: Message):
     if message.from_user.id != ADMIN_ID:
         return
     
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="➕ Free Server qo'shish", callback_data="add_free")],
-        [InlineKeyboardButton(text="➕ Paid Server qo'shish", callback_data="add_paid")]
+        [InlineKeyboardButton(text="➕ Yangi Tugma Qo'shish", callback_data="add_menu_btn")],
+        [InlineKeyboardButton(text="✏️ Mavjud Tugmani Tahrirlash", callback_data="edit_menu_btn")],
+        [InlineKeyboardButton(text="🗑 Tugmani O'chirish", callback_data="del_menu_btn")]
     ])
-    await message.answer("⚙️ Admin panelga xush kelibsiz! Nima qilamiz?", reply_markup=kb)
+    await message.answer("⚙️ <b>UpMeta Admin Panel (Konstruktor)</b>\n\nQuyidagi amallardan birini tanlang:", reply_markup=kb, parse_mode="HTML")
 
-@dp.callback_query(F.data.in_(["add_free", "add_paid"]))
-async def add_server_start(callback: CallbackQuery, state: FSMContext):
+# 1. YANGI TUGMA QO'SHISH
+@dp.callback_query(F.data == "add_menu_btn")
+async def add_menu_start(callback: CallbackQuery, state: FSMContext):
     if callback.from_user.id != ADMIN_ID:
         return
-    
-    s_type = "free" if callback.data == "add_free" else "paid"
-    await state.update_data(server_type=s_type)
-    await state.set_state(ServerForm.name)
-    
-    await callback.message.answer(f"Yangi <b>{s_type.upper()}</b> server nomini kiriting:", parse_mode="HTML")
+    await state.set_state(MenuForm.button_name)
+    await callback.message.answer("Yangi tugma nomini yuboring (Masalan: 🚀 VIP Kanal):")
     await callback.answer()
 
-@dp.message(ServerForm.name)
-async def process_name(message: Message, state: FSMContext):
-    await state.update_data(name=message.text)
-    await state.set_state(ServerForm.details)
-    await message.answer("Server haqida ma'lumot (yoki narxini) kiriting:\n(Masalan: Oylik 5$ yoki Tezligi 100mb/s)")
+@dp.message(MenuForm.button_name)
+async def process_btn_name(message: Message, state: FSMContext):
+    await state.update_data(button_name=message.text)
+    await state.set_state(MenuForm.message_text)
+    await message.answer("Tugma bosilganda chiqadigan **xabar matnini** kiriting:")
 
-@dp.message(ServerForm.details)
-async def process_details(message: Message, state: FSMContext):
-    await state.update_data(details=message.text)
-    await state.set_state(ServerForm.link)
-    await message.answer("Server havolasini (URL) kiriting:\n(Masalan: https://t.me/...)")
+@dp.message(MenuForm.message_text)
+async def process_btn_text(message: Message, state: FSMContext):
+    await state.update_data(message_text=message.text)
+    await state.set_state(MenuForm.inline_link)
+    await message.answer("Ichiga chiqadigan inline tugma va havolani quyidagi formatda yuboring:\n\n`Kanalga o'tish | https://t.me/...`\n\nAgar kerak bo'lmasa, `yo'q` deb yuboring.")
 
-@dp.message(ServerForm.link)
-async def process_link(message: Message, state: FSMContext):
+@dp.message(MenuForm.inline_link)
+async def process_btn_link(message: Message, state: FSMContext):
     data = await state.get_data()
-    s_type = data['server_type']
-    name = data['name']
-    details = data['details']
-    link = message.text
+    b_name = data['button_name']
+    m_text = data['message_text']
+    
+    input_data = message.text
+    title, link = "", ""
+    if "|" in input_data:
+        parts = input_data.split("|")
+        title = parts[0].strip()
+        link = parts[1].strip()
 
     conn = sqlite3.connect('upmeta.db')
     cursor = conn.cursor()
-    cursor.execute("INSERT INTO servers (type, name, details, link) VALUES (?, ?, ?, ?)", 
-                   (s_type, name, details, link))
+    try:
+        cursor.execute("INSERT INTO custom_menus (button_name, message_text, inline_title, inline_link) VALUES (?, ?, ?, ?)",
+                       (b_name, m_text, title, link))
+        conn.commit()
+        success = True
+    except:
+        success = False
+    conn.close()
+
+    await state.clear()
+    
+    if success:
+        await message.answer(f"✅ <b>{b_name}</b> tugmasi qo'shildi!", parse_mode="HTML", reply_markup=get_dynamic_menu())
+    else:
+        await message.answer("❌ Xatolik: Bunday nomdagi tugma mavjud.")
+
+
+# 2. TAHRIRLASH (EDIT) QISMI
+@dp.callback_query(F.data == "edit_menu_btn")
+async def edit_menu_start(callback: CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        return
+    
+    conn = sqlite3.connect('upmeta.db')
+    cursor = conn.cursor()
+    cursor.execute("SELECT button_name FROM custom_menus")
+    buttons = cursor.fetchall()
+    conn.close()
+
+    if not buttons:
+        await callback.message.answer("Hozircha tahrirlash uchun maxsus tugmalar yo'q.")
+        await callback.answer()
+        return
+
+    kb_list = []
+    for btn in buttons:
+        kb_list.append([InlineKeyboardButton(text=btn[0], callback_data=f"editbtn_{btn[0]}")])
+    
+    kb = InlineKeyboardMarkup(inline_keyboard=kb_list)
+    await callback.message.answer("Qaysi tugmani tahrirlamoqchisiz? Tanlang:", reply_markup=kb)
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("editbtn_"))
+async def edit_selected_button(callback: CallbackQuery, state: FSMContext):
+    if callback.from_user.id != ADMIN_ID:
+        return
+    
+    b_name = callback.data.replace("editbtn_", "")
+    await state.update_data(button_name=b_name)
+    await state.set_state(EditMenuForm.new_message_text)
+    
+    await callback.message.answer(f"<b>{b_name}</b> tugmasi uchun **yangi xabar matnini** kiriting:", parse_mode="HTML")
+    await callback.answer()
+
+@dp.message(EditMenuForm.new_message_text)
+async def process_edit_text(message: Message, state: FSMContext):
+    await state.update_data(new_message_text=message.text)
+    await state.set_state(EditMenuForm.new_inline_link)
+    await message.answer("Yangi inline tugma va havolani kiriting (Format: `Nomi | https://...` yoki `yo'q`):")
+
+@dp.message(EditMenuForm.new_inline_link)
+async def process_edit_link(message: Message, state: FSMContext):
+    data = await state.get_data()
+    b_name = data['button_name']
+    new_text = data['new_message_text']
+    
+    input_data = message.text
+    title, link = "", ""
+    if "|" in input_data:
+        parts = input_data.split("|")
+        title = parts[0].strip()
+        link = parts[1].strip()
+
+    conn = sqlite3.connect('upmeta.db')
+    cursor = conn.cursor()
+    cursor.execute("UPDATE custom_menus SET message_text=?, inline_title=?, inline_link=? WHERE button_name=?",
+                   (new_text, title, link, b_name))
     conn.commit()
     conn.close()
 
     await state.clear()
-    await message.answer(f"✅ Yangi server muvaffaqiyatli saqlandi!\n\n🔹 Nomi: {name}\n📝 Ma'lumot: {details}")
+    await message.answer(f"✅ <b>{b_name}</b> tugmasi muvaffaqiyatli tahrirlandi!", parse_mode="HTML", reply_markup=get_dynamic_menu())
+
+
+# 3. O'CHIRISH (DELETE) QISMI
+@dp.callback_query(F.data == "del_menu_btn")
+async def delete_menu_start(callback: CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        return
+    
+    conn = sqlite3.connect('upmeta.db')
+    cursor = conn.cursor()
+    cursor.execute("SELECT button_name FROM custom_menus")
+    buttons = cursor.fetchall()
+    conn.close()
+
+    if not buttons:
+        await callback.message.answer("O'chirish uchun tugmalar mavjud emas.")
+        await callback.answer()
+        return
+
+    kb_list = []
+    for btn in buttons:
+        kb_list.append([InlineKeyboardButton(text=f"❌ {btn[0]}", callback_data=f"delbtn_{btn[0]}")])
+    
+    kb = InlineKeyboardMarkup(inline_keyboard=kb_list)
+    await callback.message.answer("Qaysi tugmani o'chirib tashlamoqchisiz? Tanlang:", reply_markup=kb)
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("delbtn_"))
+async def delete_button_process(callback: CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        return
+    
+    b_name = callback.data.replace("delbtn_", "")
+    
+    conn = sqlite3.connect('upmeta.db')
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM custom_menus WHERE button_name=?", (b_name,))
+    conn.commit()
+    conn.close()
+
+    await callback.message.edit_text(f"🗑 <b>{b_name}</b> tugmasi muvaffaqiyatli o'chirildi!", parse_mode="HTML")
+    await callback.message.answer("Menyu yangilandi:", reply_markup=get_dynamic_menu())
+    await callback.answer()
+
 
 # --- RENDER UCHUN SOXTA WEB-SERVER ---
 async def handle(request):
@@ -188,20 +332,14 @@ async def web_server():
 async def main():
     init_db()
     
-    # Eski webhook to'qnashuvini oldini olish uchun o'chiramiz
     try:
         await bot.delete_webhook(drop_pending_updates=True)
-        print("Webhook tozalandi!")
-    except Exception as e:
-        print(f"Webhook tozalashda xatolik: {e}")
+    except:
+        pass
     
-    # Render port talabini qondirish uchun veb-server
     asyncio.create_task(web_server())
-    print("Soxta veb-server ishga tushdi...")
-    
-    print("Bot ishlashni boshladi...")
+    print("Bot va To'liq Admin Konstruktori ishga tushdi...")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
     asyncio.run(main())
-    

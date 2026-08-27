@@ -10,7 +10,7 @@ from aiogram.types import (
 )
 
 # --- SOZLAMALAR (O'ZINGIZNIKINI QO'YING) ---
-BOT_TOKEN = "8701282153:AAHiqdScCJ50YDxjMOnwWzliNS7uZE4D2UE"
+BOT_TOKEN = "8701282153:AAGHLEkPNLlSUEJve9_uwQ4szY5xU6V1kaI"
 ADMIN_ID = 6052580480  # O'zingizning Telegram ID raqamingizni yozing!
 
 bot = Bot(token=BOT_TOKEN)

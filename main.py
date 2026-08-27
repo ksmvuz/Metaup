@@ -51,11 +51,11 @@ def init_db():
     conn.commit()
     conn.close()
 
-# --- DINAMIK MENUNI YIG'ISH ---
+# --- MENYU (Faqat Open the App + Admin qo'shganlar) ---
 def get_dynamic_menu():
+    # Asosiy faqat bitta Open the App tugmasi qoladi
     keyboard_rows = [
-        [KeyboardButton(text="📱 Open the App", web_app=WebAppInfo(url="https://upmeta.uz"))],
-        [KeyboardButton(text="🌐 Instagram"), KeyboardButton(text="🆓 Free server"), KeyboardButton(text="💎 Paid server")]
+        [KeyboardButton(text="📱 Open the App", web_app=WebAppInfo(url="https://upmeta.uz"))]
     ]
     
     try:
@@ -73,10 +73,11 @@ def get_dynamic_menu():
     return ReplyKeyboardMarkup(keyboard=keyboard_rows, resize_keyboard=True)
 
 
-# --- 1. ADMIN PANEL BUYRUQLARI (ENG BOSHIDA TURishi SHART) ---
+# --- 1. ADMIN PANEL ---
 @dp.message(Command("admin"))
 async def cmd_admin(message: Message):
     if message.from_user.id != ADMIN_ID:
+        await message.answer("⛔️ Kechirasiz, siz admin emassiz!")
         return
     
     kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -122,29 +123,35 @@ async def language_selected(callback: CallbackQuery):
     await callback.answer()
 
 
-# --- ADMIN CALLBACK (TUGMALAR) QISMI ---
+# --- ADMIN CALLBACK (TUGMALAR) ---
 @dp.callback_query(F.data == "add_menu_btn")
 async def add_menu_start(callback: CallbackQuery, state: FSMContext):
     if callback.from_user.id != ADMIN_ID:
         return
     await state.set_state(MenuForm.button_name)
-    await callback.message.answer("Yangi tugma nomini yuboring (Masalan: 🚀 VIP Kanal):")
+    await callback.message.answer("Yangi tugma nomini yuboring (Masalan: 🌐 Instagram yoki 🚀 VIP Kanal):")
     await callback.answer()
 
 @dp.message(MenuForm.button_name)
 async def process_btn_name(message: Message, state: FSMContext):
+    if message.from_user.id != ADMIN_ID:
+        return
     await state.update_data(button_name=message.text)
     await state.set_state(MenuForm.message_text)
     await message.answer("Tugma bosilganda chiqadigan **xabar matnini** kiriting:")
 
 @dp.message(MenuForm.message_text)
 async def process_btn_text(message: Message, state: FSMContext):
+    if message.from_user.id != ADMIN_ID:
+        return
     await state.update_data(message_text=message.text)
     await state.set_state(MenuForm.inline_link)
     await message.answer("Ichiga chiqadigan inline tugma va havolani quyidagi formatda yuboring:\n\n`Kanalga o'tish | https://t.me/...`\n\nAgar kerak bo'lmasa, `yo'q` deb yuboring.")
 
 @dp.message(MenuForm.inline_link)
 async def process_btn_link(message: Message, state: FSMContext):
+    if message.from_user.id != ADMIN_ID:
+        return
     data = await state.get_data()
     b_name = data['button_name']
     m_text = data['message_text']
@@ -214,12 +221,16 @@ async def edit_selected_button(callback: CallbackQuery, state: FSMContext):
 
 @dp.message(EditMenuForm.new_message_text)
 async def process_edit_text(message: Message, state: FSMContext):
+    if message.from_user.id != ADMIN_ID:
+        return
     await state.update_data(new_message_text=message.text)
     await state.set_state(EditMenuForm.new_inline_link)
     await message.answer("Yangi inline tugma va havolani kiriting (Format: `Nomi | https://...` yoki `yo'q`):")
 
 @dp.message(EditMenuForm.new_inline_link)
 async def process_edit_link(message: Message, state: FSMContext):
+    if message.from_user.id != ADMIN_ID:
+        return
     data = await state.get_data()
     b_name = data['button_name']
     new_text = data['new_message_text']
@@ -285,21 +296,10 @@ async def delete_button_process(callback: CallbackQuery):
     await callback.answer()
 
 
-# --- 2. UMUMIY XABARLAR (ENG OXIRIDA TURishi SHART) ---
+# --- 2. ODDIY FOYDALANUVCHILAR UCHUN (Faqat bazadagi maxsus tugmalar) ---
 @dp.message(~F.text.startswith("/"))
 async def handle_all_messages(message: Message):
     text = message.text
-    
-    if text == "🌐 Instagram":
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="📸 Instagram sahifamiz", url="https://instagram.com/")]
-        ])
-        await message.answer("Bizning rasmiy Instagram sahifamizga xush kelibsiz! 🌐", reply_markup=kb)
-        return
-
-    if text in ["🆓 Free server", "💎 Paid server"]:
-        await message.answer(f"Siz <b>{text}</b> bo'limidasiz. Admin panel orqali ma'lumotlarni tahrirlashingiz mumkin.", parse_mode="HTML")
-        return
 
     conn = sqlite3.connect('upmeta.db')
     cursor = conn.cursor()
@@ -345,4 +345,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-    
+        

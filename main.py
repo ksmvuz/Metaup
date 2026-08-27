@@ -72,7 +72,22 @@ def get_dynamic_menu():
 
     return ReplyKeyboardMarkup(keyboard=keyboard_rows, resize_keyboard=True)
 
-# --- FOYDALANUVCHI QISMI ---
+
+# --- 1. ADMIN PANEL BUYRUQLARI (ENG BOSHIDA TURishi SHART) ---
+@dp.message(Command("admin"))
+async def cmd_admin(message: Message):
+    if message.from_user.id != ADMIN_ID:
+        return
+    
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="➕ Yangi Tugma Qo'shish", callback_data="add_menu_btn")],
+        [InlineKeyboardButton(text="✏️ Mavjud Tugmani Tahrirlash", callback_data="edit_menu_btn")],
+        [InlineKeyboardButton(text="🗑 Tugmani O'chirish", callback_data="del_menu_btn")]
+    ])
+    await message.answer("⚙️ <b>UpMeta Admin Panel (Konstruktor)</b>\n\nQuyidagi amallardan birini tanlang:", reply_markup=kb, parse_mode="HTML")
+
+
+# --- FOYDALANUVCHI QISMI / START ---
 @dp.message(CommandStart())
 async def cmd_start(message: Message):
     lang_keyboard = InlineKeyboardMarkup(inline_keyboard=[
@@ -106,53 +121,8 @@ async def language_selected(callback: CallbackQuery):
     await callback.message.answer(welcome_text, reply_markup=get_dynamic_menu())
     await callback.answer()
 
-# Barcha xabarlar va tugmalarni boshqarish
-@dp.message()
-async def handle_all_messages(message: Message):
-    text = message.text
-    
-    if text == "🌐 Instagram":
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="📸 Instagram sahifamiz", url="https://instagram.com/")]
-        ])
-        await message.answer("Bizning rasmiy Instagram sahifamizga xush kelibsiz! 🌐", reply_markup=kb)
-        return
 
-    if text in ["🆓 Free server", "💎 Paid server"]:
-        await message.answer(f"Siz <b>{text}</b> bo'limidasiz. Admin panel orqali ma'lumotlarni tahrirlashingiz mumkin.", parse_mode="HTML")
-        return
-
-    # Bazadan maxsus qo'shilgan tugmalarni tekshirish
-    conn = sqlite3.connect('upmeta.db')
-    cursor = conn.cursor()
-    cursor.execute("SELECT message_text, inline_title, inline_link FROM custom_menus WHERE button_name=?", (text,))
-    row = cursor.fetchone()
-    conn.close()
-
-    if row:
-        msg_text, title, link = row
-        kb = None
-        if title and link:
-            kb = InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text=title, url=link)]
-            ])
-        await message.answer(msg_text, reply_markup=kb, parse_mode="HTML")
-
-
-# --- ADMIN PANEL (TO'LIQ BOSHQARUV) ---
-@dp.message(Command("admin"))
-async def cmd_admin(message: Message):
-    if message.from_user.id != ADMIN_ID:
-        return
-    
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="➕ Yangi Tugma Qo'shish", callback_data="add_menu_btn")],
-        [InlineKeyboardButton(text="✏️ Mavjud Tugmani Tahrirlash", callback_data="edit_menu_btn")],
-        [InlineKeyboardButton(text="🗑 Tugmani O'chirish", callback_data="del_menu_btn")]
-    ])
-    await message.answer("⚙️ <b>UpMeta Admin Panel (Konstruktor)</b>\n\nQuyidagi amallardan birini tanlang:", reply_markup=kb, parse_mode="HTML")
-
-# 1. YANGI TUGMA QO'SHISH
+# --- ADMIN CALLBACK (TUGMALAR) QISMI ---
 @dp.callback_query(F.data == "add_menu_btn")
 async def add_menu_start(callback: CallbackQuery, state: FSMContext):
     if callback.from_user.id != ADMIN_ID:
@@ -205,7 +175,7 @@ async def process_btn_link(message: Message, state: FSMContext):
         await message.answer("❌ Xatolik: Bunday nomdagi tugma mavjud.")
 
 
-# 2. TAHRIRLASH (EDIT) QISMI
+# TAHRIRLASH
 @dp.callback_query(F.data == "edit_menu_btn")
 async def edit_menu_start(callback: CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
@@ -272,7 +242,7 @@ async def process_edit_link(message: Message, state: FSMContext):
     await message.answer(f"✅ <b>{b_name}</b> tugmasi muvaffaqiyatli tahrirlandi!", parse_mode="HTML", reply_markup=get_dynamic_menu())
 
 
-# 3. O'CHIRISH (DELETE) QISMI
+# O'CHIRISH
 @dp.callback_query(F.data == "del_menu_btn")
 async def delete_menu_start(callback: CallbackQuery):
     if callback.from_user.id != ADMIN_ID:
@@ -315,6 +285,38 @@ async def delete_button_process(callback: CallbackQuery):
     await callback.answer()
 
 
+# --- 2. UMUMIY XABARLAR (ENG OXIRIDA TURishi SHART) ---
+@dp.message(~F.text.startswith("/"))
+async def handle_all_messages(message: Message):
+    text = message.text
+    
+    if text == "🌐 Instagram":
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="📸 Instagram sahifamiz", url="https://instagram.com/")]
+        ])
+        await message.answer("Bizning rasmiy Instagram sahifamizga xush kelibsiz! 🌐", reply_markup=kb)
+        return
+
+    if text in ["🆓 Free server", "💎 Paid server"]:
+        await message.answer(f"Siz <b>{text}</b> bo'limidasiz. Admin panel orqali ma'lumotlarni tahrirlashingiz mumkin.", parse_mode="HTML")
+        return
+
+    conn = sqlite3.connect('upmeta.db')
+    cursor = conn.cursor()
+    cursor.execute("SELECT message_text, inline_title, inline_link FROM custom_menus WHERE button_name=?", (text,))
+    row = cursor.fetchone()
+    conn.close()
+
+    if row:
+        msg_text, title, link = row
+        kb = None
+        if title and link:
+            kb = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text=title, url=link)]
+            ])
+        await message.answer(msg_text, reply_markup=kb, parse_mode="HTML")
+
+
 # --- RENDER UCHUN SOXTA WEB-SERVER ---
 async def handle(request):
     return web.Response(text="UpMeta bot is running!")
@@ -343,3 +345,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+    

@@ -1,45 +1,61 @@
 import asyncio
 import sqlite3
 from aiogram import Bot, Dispatcher, F
-from aiogram.filters import CommandStart
+from aiogram.filters import CommandStart, Command
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton,
     ReplyKeyboardMarkup, KeyboardButton, WebAppInfo
 )
 
-# DIQQAT: O'z botingiz tokenini shu yerga qo'ying
-BOT_TOKEN = "BU_YERGA_BOTFATHER_BERGAN_TOKENNI_QOYING"
+# --- SOZLAMALAR (O'ZINGIZNIKINI QO'YING) ---
+BOT_TOKEN = "8701282153:AAHiqdScCJ50YDxjMOnwWzliNS7uZE4D2UE"
+ADMIN_ID = 6052580480  # O'zingizning Telegram ID raqamingizni yozing!
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
+
+# --- FSM (Admin uchun ketma-ket so'rovlar holati) ---
+class ServerForm(StatesGroup):
+    server_type = State() # free yoki paid
+    name = State()
+    details = State()
+    link = State()
 
 # --- MA'LUMOTLAR BAZASI ---
 def init_db():
     conn = sqlite3.connect('upmeta.db')
     cursor = conn.cursor()
-    # Foydalanuvchilar jadvalini yaratish
+    # Foydalanuvchilar jadvali
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS users (
             user_id INTEGER PRIMARY KEY,
             lang TEXT
         )
     ''')
+    # Serverlar jadvali
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS servers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            type TEXT,
+            name TEXT,
+            details TEXT,
+            link TEXT
+        )
+    ''')
     conn.commit()
     conn.close()
 
-# --- KLAVIATURALAR (TUGMALAR) ---
-# Til tanlash tugmalari
+# --- KLAVIATURALAR ---
 lang_keyboard = InlineKeyboardMarkup(inline_keyboard=[
     [InlineKeyboardButton(text="🇺🇿 O'zbekcha", callback_data="lang_uz")],
     [InlineKeyboardButton(text="🇷🇺 Русский", callback_data="lang_ru")],
     [InlineKeyboardButton(text="🇬🇧 English", callback_data="lang_en")]
 ])
 
-# Asosiy menyu (Web App va pastki tugmalar)
 def get_main_menu():
-    # Web App uchun silka (o'zingizning saytingizni qo'yasiz)
-    web_app_url = "https://upmeta.uz" 
-    
+    web_app_url = "https://upmeta.uz" # Saytingiz yoki kanaliz havolasi
     keyboard = ReplyKeyboardMarkup(
         keyboard=[
             [KeyboardButton(text="📱 Open the App", web_app=WebAppInfo(url=web_app_url))],
@@ -50,8 +66,8 @@ def get_main_menu():
     )
     return keyboard
 
-# --- XABARLAR YUBORISH (HANDLERLAR) ---
-# /start komandasi
+# --- FOYDALANUVCHI QISMI ---
+
 @dp.message(CommandStart())
 async def cmd_start(message: Message):
     await message.answer(
@@ -59,29 +75,106 @@ async def cmd_start(message: Message):
         reply_markup=lang_keyboard
     )
 
-# Til tanlanganda ishlaydigan kod
 @dp.callback_query(F.data.startswith("lang_"))
 async def language_selected(callback: CallbackQuery):
-    lang_code = callback.data.split("_")[1] # 'uz', 'ru', yoki 'en' ni ajratib olamiz
+    lang_code = callback.data.split("_")[1]
     user_id = callback.from_user.id
     
-    # Bazaga saqlash
     conn = sqlite3.connect('upmeta.db')
     cursor = conn.cursor()
     cursor.execute("INSERT OR REPLACE INTO users (user_id, lang) VALUES (?, ?)", (user_id, lang_code))
     conn.commit()
     conn.close()
     
-    # Tilga qarab javob qaytarish (Hozircha faqat O'zbekcha misol)
     welcome_text = "UpMeta botiga xush kelibsiz! 🚀\nQuyidagi menyudan kerakli bo'limni tanlang:"
     if lang_code == "ru":
         welcome_text = "Добро пожаловать в UpMeta! 🚀\nВыберите нужный раздел из меню ниже:"
     elif lang_code == "en":
         welcome_text = "Welcome to UpMeta! 🚀\nSelect the required section from the menu below:"
 
-    await callback.message.delete() # Til tanlash xabarini o'chirib tashlaymiz
+    await callback.message.delete()
     await callback.message.answer(welcome_text, reply_markup=get_main_menu())
     await callback.answer()
+
+# Free yoki Paid server tugmasi bosilganda
+@dp.message(F.text.in_(["🆓 Free server", "💎 Paid server"]))
+async def show_servers(message: Message):
+    s_type = "free" if "Free" in message.text else "paid"
+    
+    conn = sqlite3.connect('upmeta.db')
+    cursor = conn.cursor()
+    cursor.execute("SELECT name, details, link FROM servers WHERE type=?", (s_type,))
+    servers = cursor.fetchall()
+    conn.close()
+
+    if not servers:
+        await message.answer("Hozircha bu bo'limda serverlar yo'q. / Пока нет серверов.")
+        return
+
+    # Har bir server uchun chiroyli xabar va tugma yuboramiz
+    for server in servers:
+        name, details, link = server
+        text = f"🔹 <b>{name}</b>\n📝 {details}"
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Ulanish / Подключиться", url=link)]
+        ])
+        await message.answer(text, reply_markup=kb, parse_mode="HTML")
+
+# --- ADMIN PANEL QISMI ---
+
+@dp.message(Command("admin"))
+async def cmd_admin(message: Message):
+    if message.from_user.id != ADMIN_ID:
+        return
+    
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="➕ Free Server qo'shish", callback_data="add_free")],
+        [InlineKeyboardButton(text="➕ Paid Server qo'shish", callback_data="add_paid")]
+    ])
+    await message.answer("⚙️ Admin panelga xush kelibsiz! Nima qilamiz?", reply_markup=kb)
+
+@dp.callback_query(F.data.in_(["add_free", "add_paid"]))
+async def add_server_start(callback: CallbackQuery, state: FSMContext):
+    if callback.from_user.id != ADMIN_ID:
+        return
+    
+    s_type = "free" if callback.data == "add_free" else "paid"
+    await state.update_data(server_type=s_type)
+    await state.set_state(ServerForm.name)
+    
+    await callback.message.answer(f"Yangi <b>{s_type.upper()}</b> server nomini kiriting:", parse_mode="HTML")
+    await callback.answer()
+
+@dp.message(ServerForm.name)
+async def process_name(message: Message, state: FSMContext):
+    await state.update_data(name=message.text)
+    await state.set_state(ServerForm.details)
+    await message.answer("Server haqida ma'lumot (yoki narxini) kiriting:\n(Masalan: Oylik 5$ yoki Tezligi 100mb/s)")
+
+@dp.message(ServerForm.details)
+async def process_details(message: Message, state: FSMContext):
+    await state.update_data(details=message.text)
+    await state.set_state(ServerForm.link)
+    await message.answer("Server havolasini (URL) kiriting:\n(Masalan: https://t.me/...)")
+
+@dp.message(ServerForm.link)
+async def process_link(message: Message, state: FSMContext):
+    data = await state.get_data()
+    s_type = data['server_type']
+    name = data['name']
+    details = data['details']
+    link = message.text
+
+    # Bazaga saqlash
+    conn = sqlite3.connect('upmeta.db')
+    cursor = conn.cursor()
+    cursor.execute("INSERT INTO servers (type, name, details, link) VALUES (?, ?, ?, ?)", 
+                   (s_type, name, details, link))
+    conn.commit()
+    conn.close()
+
+    await state.clear()
+    await message.answer(f"✅ Yangi server muvaffaqiyatli saqlandi!\n\n🔹 Nomi: {name}\n📝 Ma'lumot: {details}")
 
 # --- BOTNI ISHGA TUSHIRISH ---
 async def main():
@@ -91,4 +184,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-  
+    
